@@ -1,0 +1,18 @@
+- name: Instalar nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Aplicar regras
+  ansible.builtin.copy:
+    src: nftables.conf
+    dest: /etc/nftables.conf
+    mode: "0755"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reiniciar nftables
+
+- name: Habilitar firewall
+  ansible.builtin.service:
+    name: nftables
+    enabled: true
+    state: started

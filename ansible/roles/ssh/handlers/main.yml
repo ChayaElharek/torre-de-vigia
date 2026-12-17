@@ -1,0 +1,4 @@
+- name: Recarregar SSH
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded

@@ -1,0 +1,8 @@
+- name: Hardening da labdebian
+  hosts: localhost
+  become: true
+  roles:
+    - ssh
+    - firewall
+    - fail2ban
+    - updates

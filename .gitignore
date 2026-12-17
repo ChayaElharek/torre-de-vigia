@@ -1,0 +1,12 @@
+# segredos
+.env
+*.pem
+*.key
+id_*
+
+# artefatos
+*.tar
+__pycache__/
+*.pyc
+.venv/
+*.retry

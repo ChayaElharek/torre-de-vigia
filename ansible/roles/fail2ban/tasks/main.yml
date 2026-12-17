@@ -1,0 +1,33 @@
+- name: Instalar fail2ban
+  ansible.builtin.apt:
+    name: [fail2ban, python3-systemd]
+    state: present
+
+- name: Configurar jail do SSH
+  ansible.builtin.copy:
+    src: sshd.local
+    dest: /etc/fail2ban/jail.d/sshd.local
+    mode: "0644"
+  notify: Reiniciar fail2ban
+
+- name: Criar diretorio de override
+  ansible.builtin.file:
+    path: /etc/systemd/system/fail2ban.service.d
+    state: directory
+    mode: "0755"
+
+- name: Vincular fail2ban ao nftables
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/fail2ban.service.d/nftables.conf
+    mode: "0644"
+    content: |
+      [Unit]
+      PartOf=nftables.service
+      After=nftables.service
+  notify: Reiniciar fail2ban
+
+- name: Habilitar fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    enabled: true
+    state: started
