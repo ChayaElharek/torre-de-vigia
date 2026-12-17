@@ -1,0 +1,105 @@
+# torre-de-vigia
+
+Lab pessoal de DevSecOps: um servidor Debian endurecido e descrito como código, com uma API em container e um pipeline que bloqueia vulnerabilidades. A segurança entra em cada etapa desde o início, e não como acréscimo no final.
+
+[English version](README.md)
+
+## Objetivo
+
+Praticar, em um ambiente controlado, o ciclo completo: proteger o host, reproduzi-lo com infraestrutura como código, rodar uma aplicação em containers endurecidos e verificar tudo automaticamente a cada push. Cada decisão relevante tem o trade-off registrado neste documento.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    C["Cliente"] -->|"porta 8080"| N["Nginx sem root"]
+    subgraph VM["VM Debian 13: SSH por chave, nftables, fail2ban"]
+        N --> A["API FastAPI sem root"]
+    end
+    GH["GitHub Actions"] -.-> S["gitleaks, ansible-lint, trivy"]
+```
+
+Somente o proxy é publicado. A API não tem porta exposta no host e só é alcançável pela rede interna do Compose.
+
+## Estrutura do repositório
+
+```
+.
+├── ansible/             # hardening do host (roles: ssh, firewall, fail2ban, updates)
+├── app/                 # API FastAPI e Dockerfile em dois estágios
+├── proxy/               # configuração do Nginx
+├── scripts/             # scan-image.sh (Trivy), usado localmente e no CI
+├── compose.yaml
+└── .github/workflows/   # pipeline de segurança
+```
+
+## Camadas e decisões
+
+### Host (Ansible)
+
+| Camada | Configuração | Motivo |
+|---|---|---|
+| SSH | somente chave; sem senha; sem login de `root` | elimina ataque de força bruta por senha |
+| Firewall (nftables) | entrada em política `drop`; libera apenas SSH e o necessário | superfície de ataque mínima |
+| fail2ban | jail do `sshd` lendo o journal do systemd | camada extra contra tentativas repetidas |
+| Atualizações | `unattended-upgrades` | correções de segurança aplicadas sem intervenção |
+
+Decisões e trade-offs:
+
+- **`delete table` em vez de `flush ruleset`.** O `flush ruleset` apaga todas as regras da máquina, inclusive a NAT criada pelo Docker. Recriar só a tabela do firewall preserva as demais.
+- **Recarregar o firewall, não reiniciá-lo.** No Debian, parar o serviço executa um `flush ruleset`. O handler do Ansible usa `reload` para não derrubar a rede dos containers.
+- **Regras de `forward` mínimas.** Só as bridges do Docker e o tráfego com DNAT de portas publicadas passam. O trade-off é que os containers podem alcançar a internet e falar entre redes Docker diferentes.
+- **Idempotência.** Uma segunda execução do playbook resulta em `changed=0`. O `ansible-lint` roda no perfil `production`.
+
+### Aplicação
+
+- Container sem `root`, sistema de arquivos somente leitura, `cap_drop: ALL`, `no-new-privileges` e limite de memória.
+- Build em dois estágios: as dependências são instaladas no primeiro, e a imagem final não contém o `pip`. Isso removeu falhas conhecidas embutidas no próprio instalador.
+- A API só é acessível pelo proxy, que roda com a imagem `nginx-unprivileged`.
+
+### Pipeline (GitHub Actions)
+
+| Job | Ferramenta | Verifica |
+|---|---|---|
+| `gitleaks` | Gitleaks | segredos no código e em todo o histórico |
+| `ansible-lint` | ansible-lint | boas práticas nos playbooks e roles |
+| `image-scan` | Trivy | vulnerabilidades HIGH e CRITICAL com correção disponível |
+
+O token do workflow tem permissão somente de leitura. O `image-scan` usa o mesmo `scripts/scan-image.sh` que roda localmente, e o job falha quando há achados.
+
+## Limitações conhecidas
+
+- **Uma única VM:** não simula rede entre servidores nem alta disponibilidade.
+- **Sem TLS e sem autenticação na API:** o tráfego do proxy sai em texto puro, e qualquer cliente que o alcance chama os endpoints.
+- **`apt-get upgrade` no Dockerfile é temporário:** corrige CVEs que a imagem base ainda não incorporou, mas torna o build menos reprodutível. Deve sair quando a base for atualizada.
+- **Ações do GitHub fixadas por tag**, e não pelo hash do commit.
+- **Saída (`output`) liberada no firewall:** simplifica o uso, mas não impede um processo comprometido de se conectar para fora.
+- **Grupo `docker` equivale a `root` no host.** Aceitável em um lab, não em produção, onde se usa Docker rootless ou acesso restrito.
+- **fail2ban atrás de NAT:** todas as conexões parecem vir do mesmo IP, então um bloqueio afeta todos os acessos.
+- **O scan encontra apenas falhas já conhecidas.** Ele não substitui revisão de código nem teste da aplicação.
+
+## Como reproduzir
+
+Pré-requisito: uma VM Debian 13 com SSH, um usuário comum com `sudo` e a sua chave pública já instalada. Esse bootstrap é manual, porque o Ansible não cria o primeiro acesso.
+
+```bash
+# 1. Hardening do host (desativa o login por senha: instale a chave antes)
+cd ansible
+ansible-playbook hardening.yml --ask-become-pass
+
+# 2. Aplicação
+cd ..
+docker compose up -d --build
+curl -s localhost:8080/health
+
+# 3. Scan da imagem
+./scripts/scan-image.sh
+```
+
+## Próximos passos
+
+- TLS no proxy e limite de requisições.
+- Autenticação e autorização na API.
+- Segunda VM em rede interna para estudar redes e detecção.
+- Logs centralizados e alertas.
+- Fixar as ações do pipeline por hash e automatizar atualizações com Dependabot.
