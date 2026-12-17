@@ -61,7 +61,7 @@ Decisions and trade-offs:
 
 | Job | Tool | Checks |
 |---|---|---|
-| `gitleaks` | Gitleaks | secrets in the code and across the full history |
+| `gitleaks` | Gitleaks | secrets in the commits of each push |
 | `ansible-lint` | ansible-lint | best practices in playbooks and roles |
 | `image-scan` | Trivy | HIGH and CRITICAL vulnerabilities that have a fix available |
 
