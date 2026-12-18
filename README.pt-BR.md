@@ -12,7 +12,7 @@ Praticar, em um ambiente controlado, o ciclo completo: proteger o host, reproduz
 
 ```mermaid
 flowchart LR
-    C["Cliente"] -->|"porta 8080"| N["Nginx sem root"]
+    C["Cliente"] -->|"HTTPS 8443"| N["Nginx sem root"]
     subgraph VM["VM Debian 13: SSH por chave, nftables, fail2ban"]
         N --> A["API FastAPI sem root"]
     end
@@ -79,10 +79,20 @@ As travas do pipeline foram testadas com falhas intencionais em um branch descar
 
 Um pipeline que nunca ficou vermelho não prova nada, e por isso este teste existe. A chave era falsa e nenhuma credencial real foi envolvida. O `gitleaks` escaneia os commits de cada push, então não reanalisa o histórico antigo a cada execução.
 
+## Reforço do proxy
+
+O proxy Nginx encerra o TLS e limita abusos antes de as requisições chegarem à API.
+
+- Somente TLS 1.2 e 1.3, na porta 8443. A porta 8080 apenas redireciona para HTTPS. Para acessar pelo host, adicione um port forward NAT do VirtualBox para a 8443, ao lado do da 8080.
+- Certificado autoassinado gerado por `scripts/gen-cert.sh`. É de uso exclusivo do laboratório: criptografa o tráfego, mas não prova identidade. A chave privada fica em `certs/`, ignorada pelo git, e é montada somente leitura no container.
+- Limite de requisições por endereço de cliente (10 por segundo, rajada de 20) e limite de conexões. O excesso recebe HTTP 429. Atrás do NAT do VirtualBox, todas as requisições têm a mesma origem, então o limite é efetivamente global neste cenário.
+- Limites de tamanho e de tempo das requisições, versão do servidor oculta e headers de segurança (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Content-Security-Policy`). O HSTS não foi habilitado de propósito: com certificado autoassinado, ele prenderia o navegador a um host não confiável.
+- As portas publicadas dos containers são encaminhadas pelo Docker (DNAT) pela chain `forward`, então as regras `input` do nftables não as filtram.
+
 ## Limitações conhecidas
 
 - **Uma única VM:** não simula rede entre servidores nem alta disponibilidade.
-- **Sem TLS e sem autenticação na API:** o tráfego do proxy sai em texto puro, e qualquer cliente que o alcance chama os endpoints.
+- **Sem autenticação na API:** qualquer cliente que alcance o proxy chama os endpoints. O certificado do proxy é autoassinado, então o TLS dá criptografia, mas não identidade verificada.
 - **`apt-get upgrade` no Dockerfile é temporário:** corrige CVEs que a imagem base ainda não incorporou, mas torna o build menos reprodutível. Deve sair quando a base for atualizada.
 - **Ações do GitHub fixadas por tag**, e não pelo hash do commit.
 - **Saída (`output`) liberada no firewall:** simplifica o uso, mas não impede um processo comprometido de se conectar para fora.
@@ -101,8 +111,9 @@ ansible-playbook hardening.yml --ask-become-pass
 
 # 2. Aplicação
 cd ..
+bash scripts/gen-cert.sh
 docker compose up -d --build
-curl -s localhost:8080/health
+curl -sk https://localhost:8443/health
 
 # 3. Scan da imagem
 ./scripts/scan-image.sh
@@ -110,7 +121,6 @@ curl -s localhost:8080/health
 
 ## Próximos passos
 
-- TLS no proxy e limite de requisições.
 - Autenticação e autorização na API.
 - Segunda VM em rede interna para estudar redes e detecção.
 - Logs centralizados e alertas.
