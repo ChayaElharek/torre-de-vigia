@@ -67,6 +67,18 @@ Decisions and trade-offs:
 
 The workflow token is read-only. `image-scan` uses the same `scripts/scan-image.sh` that runs locally, and the job fails when there are findings.
 
+## Verification of the controls
+
+The pipeline controls were tested with intentional failures on a throwaway branch, deleted afterwards and never merged into `main`. Each job failed for the expected reason:
+
+| Job | Failure introduced | Result |
+|---|---|---|
+| `gitleaks` | A file with a fake key in the format of a cloud access key | Failed: rule `aws-access-token` flagged the file |
+| `ansible-lint` | A task without a name and with a `command` that never reports changes | Failed: `name[missing]` and `no-changed-when` |
+| `image-scan` | An old, vulnerable version of an HTTP library pinned in the dependencies | Failed: Trivy listed HIGH or CRITICAL vulnerabilities with a fix available |
+
+A pipeline that has never failed has not proven anything, which is why this test exists. The key was fake and no real credential was involved. `gitleaks` scans the commits of each push, so it does not rescan older history on every run.
+
 ## Known limitations
 
 - **A single VM:** it does not simulate networking between servers or high availability.

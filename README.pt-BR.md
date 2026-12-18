@@ -67,6 +67,18 @@ Decisões e trade-offs:
 
 O token do workflow tem permissão somente de leitura. O `image-scan` usa o mesmo `scripts/scan-image.sh` que roda localmente, e o job falha quando há achados.
 
+## Verificação das travas
+
+As travas do pipeline foram testadas com falhas intencionais em um branch descartável, apagado depois e nunca mesclado no `main`. Cada job falhou pelo motivo esperado:
+
+| Job | Falha introduzida | Resultado |
+|---|---|---|
+| `gitleaks` | Um arquivo com uma chave falsa no formato de chave de acesso de nuvem | Falhou: a regra `aws-access-token` apontou o arquivo |
+| `ansible-lint` | Uma tarefa sem nome e com um `command` que nunca informa mudança | Falhou: `name[missing]` e `no-changed-when` |
+| `image-scan` | Uma versão antiga e vulnerável de uma biblioteca HTTP fixada nas dependências | Falhou: o Trivy listou vulnerabilidades HIGH ou CRITICAL com correção disponível |
+
+Um pipeline que nunca ficou vermelho não prova nada, e por isso este teste existe. A chave era falsa e nenhuma credencial real foi envolvida. O `gitleaks` escaneia os commits de cada push, então não reanalisa o histórico antigo a cada execução.
+
 ## Limitações conhecidas
 
 - **Uma única VM:** não simula rede entre servidores nem alta disponibilidade.
